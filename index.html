@@ -79,7 +79,7 @@ h1{font:400 clamp(38px,11vw,52px)/1 "Lilita One",Rubik,sans-serif;margin:0 0 10p
   <div id="dock">
     <div id="align">
       <div class="r"><button id="snap" type="button">Encaixar nas linhas</button><button id="ok" class="go" type="button">Pronto, chão vazio</button></div>
-      <div class="r sm"><button id="back" type="button">Voltar ao início</button></div>
+      <div class="r sm"><button id="center" type="button">Centralizar cantos</button><button id="back" type="button">Voltar ao início</button></div>
     </div>
     <div id="play" hidden>
       <div class="r"><button id="draw" class="go" type="button">Sortear bombas</button><button id="wipe" type="button">Apagar</button><button id="again" type="button">Recomeçar</button></div>
@@ -173,21 +173,46 @@ function snapQuad(q0,reach=.12){
   return win}
 
 /* ---------- acompanhar a câmera: alinhamento direto do plano ---------- */
-const TN=72,TR=1.12;let tpl=null,chan=1;
+const TN=72,TR=1.12;let tpl=null,chan=1,home0=1;
 const txy=i=>[(i%TN)/(TN-1)*2*TR-TR,((i/TN)|0)/(TN-1)*2*TR-TR];
 function sampleT(a,h){const o=new Float32Array(TN*TN);for(let i=0;i<o.length;i++){const[x,y]=txy(i),p=map(h,x,y);o[i]=lerp(a,p[0],p[1])}return o}
 function makeTpl(d){
   let best=-1;for(let k=0;k<3;k++){const t=sampleT(blur(plane(d,k),1),H);let e=0;for(let i=1;i<t.length;i++){const g=t[i]-t[i-1];if(g===g)e+=g*g}if(e>best){best=e;chan=k}}
   const p=plane(d,chan);
-  tpl=[Math.max(3,Math.round(sw/90)),1].map(r=>{const T=sampleT(blur(p,r),H),J=new Float32Array(T.length*8),st=2*TR/(TN-1),use=[];
+  tpl=[Math.max(3,Math.round(sw/90)),1].map(r=>{const T=sampleT(blur(p,r),H),J=new Float32Array(T.length*8),st=2*TR/(TN-1),use=[],mag=[];
     for(let i=0;i<T.length;i++){const c=i%TN,w=(i/TN)|0;if(!c||!w||c===TN-1||w===TN-1)continue;
       const gx=(T[i+1]-T[i-1])/2/st,gy=(T[i+TN]-T[i-TN])/2/st;if(!(gx===gx&&gy===gy&&T[i]===T[i]))continue;
-      const[x,y]=txy(i);J.set([gx*x,gx*y,gx,gy*x,gy*y,gy,-gx*x*x-gy*x*y,-gx*x*y-gy*y*y],i*8);use.push(i)}
-    return{r,T,J,use}})}
+      const[x,y]=txy(i);mag.push([Math.hypot(gx,gy),i]);J.set([gx*x,gx*y,gx,gy*x,gy*y,gy,-gx*x*x-gy*x*y,-gx*x*y-gy*y*y],i*8);use.push(i)}
+    const lines=mag.sort((a,b)=>b[0]-a[0]).slice(0,mag.length>>2).map(a=>a[1]);
+    return{r,T,J,use,lines}});home0=area(quadOf(H))}
+/* Os 4 cantos nunca saem da imagem: posição fora da borda ou deformada é recusada */
+const EDGE=4;
+const inside=q=>q.every(p=>p[0]>=EDGE&&p[1]>=EDGE&&p[0]<=sw-1-EDGE&&p[1]<=sh-1-EDGE);
+const area=q=>q.reduce((t,a,i)=>{const b=q[(i+1)%4];return t+a[0]*b[1]-b[0]*a[1]},0)/2;
+const convex=q=>q.every((a,i)=>{const b=q[(i+1)%4],c=q[(i+2)%4];return(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])>80});
+const clampQ=q=>q.map(p=>[Math.min(sw-1-EDGE,Math.max(EDGE,p[0])),Math.min(sh-1-EDGE,Math.max(EDGE,p[1]))]);
+/* quanto das linhas da fita realmente aparece onde a moldura está: 0 a 1 */
+function seen(I,h){const L=tpl[1],C=sampleT(I,h);let t=0;
+  for(const i of L.lines){const x=L.T[i+1]-L.T[i-1],y=L.T[i+TN]-L.T[i-TN],a=C[i+1]-C[i-1],b=C[i+TN]-C[i-TN],v=(x*a+y*b)/(x*x+y*y);if(v===v)t+=Math.min(1,Math.max(-.5,v))}
+  return t/L.lines.length}
+/* perdeu a fita: procura em volta, deslocando a moldura */
+function search(d){const L=tpl[0],I=blur(plane(d,chan),L.r),ln=L.lines,base=ln.map(i=>map(H,...txy(i))),step=Math.max(5,sw/70);
+  let m=0;for(const i of ln)m+=L.T[i];m/=ln.length;let best=0,at=null;
+  const X=Math.ceil(sw*.45/step),Y=Math.ceil(sh*.4/step);
+  for(let a=-Y;a<=Y;a++)for(let b=-X;b<=X;b++){let n=0,si=0,sii=0,sit=0,st=0,stt=0;
+    for(let k=0;k<ln.length;k+=3){const x=(base[k][0]+b*step)|0,y=(base[k][1]+a*step)|0;if(x<0||y<0||x>=sw||y>=sh)continue;const v=I[y*sw+x],t=L.T[ln[k]]-m;n++;si+=v;sii+=v*v;sit+=v*t;st+=t;stt+=t*t}
+    if(n<ln.length/3*.85)continue;
+    const c=(sit-si*st/n)/Math.sqrt((sii-si*si/n)*(stt-st*st/n)+1);if(c>best){best=c;at=[b*step,a*step]}}
+  return at&&norm(mul([1,0,at[0],0,1,at[1],0,0,1],H))}
 const med=a=>{a.sort();return a[a.length>>1]};
 function track(d){
-  if(!tpl)return true;const p=plane(d,chan);let h=H,good=0;
-  for(const L of tpl){const I=blur(p,L.r);
+  if(!tpl)return true;
+  if(lost<3)return follow(d,H,.4);
+  if(follow(d,H,.6))return true;                         // voltou para o lugar
+  if(lost%5)return false;const h=search(d);return !!h&&follow(d,h,.7)}
+function follow(d,h,min){
+  const p=plane(d,chan);let good=0,fine;
+  for(const L of tpl){const I=fine=blur(p,L.r);
     for(let it=0;it<8;it++){
       const id=[],r=[];for(const i of L.use){const[x,y]=txy(i),q=map(h,x,y),v=lerp(I,q[0],q[1]);if(v===v){id.push(i);r.push(v-L.T[i])}}
       if(id.length<L.use.length*.5)return false;
@@ -200,9 +225,9 @@ function track(d){
       h=norm(mul(h,inv([1+s[0],s[1],s[2],s[3],1+s[4],s[5],s[6],s[7],1])));
       if(Math.max(...s.map(Math.abs))<4e-4)break}
     good/=L.use.length}
-  const a=quadOf(H),b=quadOf(h),jump=Math.max(...a.map((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])));
-  if(good<.45||!(jump<sw*.12))return false;
-  if(jump>.35)H=h;return true}
+  const a=quadOf(H),b=quadOf(h),k=area(b)/home0;
+  if(!inside(b)||!convex(b)||!(k>.4&&k<2.5)||good<.3||seen(fine,h)<min)return false;   // mantém a última moldura boa
+  if(Math.max(...a.map((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])))>.35)H=h;return true}
 
 /* ---------- detectar o pé: chão vazio x chão agora ---------- */
 const S=12,LO=-1.5,HI=6.5,FN=(HI-LO)*S;let ref=null;
@@ -237,10 +262,11 @@ function watch(d,now){
   const{foot,busy}=findFeet(d);
   if(locked){if(busy)clearSince=now;else if(now-clearSince>700&&!won){locked=false;last=null;fired=-1;if(tries>1)say('Próxima tentativa',`Tentativa ${tries}`)}return}
   if(!foot){last=null;calm=0;fired=-1;return}
-  const still=last&&Math.hypot(foot.u-last.u,foot.v-last.v)<.24;
-  calm=still?calm+(now-last.t):0;last={...foot,t:now};
+  // parado = perto do ponto onde pousou, e não só perto do quadro anterior (no alto do pulo o pé quase não anda)
+  if(!last||Math.hypot(foot.u-last.u,foot.v-last.v)>.25)last={...foot,t:now};
+  calm=now-last.t;
   const c=(foot.v|0)*N+(foot.u|0);
-  if(calm>170&&c!==fired){fired=c;step(c)}}
+  if(calm>200&&c!==fired){fired=c;step(c)}}
 
 /* ---------- jogo ---------- */
 const rnd=n=>Math.random()*n|0;
@@ -270,10 +296,26 @@ function tap(i){const c=cells?.[i];if(!c)return;
 function say(a,b='',k=''){const m=$('msg');m.className=k;m.replaceChildren(Object.assign(document.createElement('b'),{textContent:a}),b)}
 
 /* ---------- som ---------- */
-let ac;const audio=()=>{try{ac??=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch{}};
+let ac,boomBuf,hush;
+function audio(){                    // chamado em todo toque: o iPhone só libera som assim, e pausa o som quando a câmera abre
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}      // toca mesmo com a chave no silencioso
+  try{ac??=new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume();boomBuf??=makeBoom()}catch{}
+  if(!navigator.audioSession&&!hush&&/iP(hone|ad|od)/.test(navigator.userAgent)){   // iOS antigo: um áudio mudo em laço faz o mesmo efeito
+    const n=8000,w=new DataView(new ArrayBuffer(44+n)),t=(o,x)=>[...x].forEach((c,i)=>w.setUint8(o+i,c.charCodeAt(0)));
+    t(0,'RIFF');w.setUint32(4,36+n,true);t(8,'WAVEfmt ');w.setUint32(16,16,true);w.setUint16(20,1,true);w.setUint16(22,1,true);w.setUint32(24,8000,true);w.setUint32(28,8000,true);w.setUint16(32,1,true);w.setUint16(34,8,true);t(36,'data');w.setUint32(40,n,true);
+    for(let i=0;i<n;i++)w.setUint8(44+i,128);
+    hush=new Audio(URL.createObjectURL(new Blob([w],{type:'audio/wav'})));hush.loop=true;hush.play().catch(()=>{hush=null})}}
+document.addEventListener('pointerup',audio,true);
+function makeBoom(){                 // estalo + estrondo com médios fortes, para sair no alto-falante do celular
+  const R=ac.sampleRate,n=Math.round(R*1.3),b=ac.createBuffer(1,n,R),d=b.getChannelData(0);let l1=0,l2=0,ph=0,top=0;
+  for(let i=0;i<n;i++){const t=i/R,w=Math.random()*2-1,fc=350+4200*Math.exp(-t*7),k=1-Math.exp(-6.283*fc/R);
+    l1+=k*(w-l1);l2+=k*(l1-l2);ph+=6.283*(70+260*Math.exp(-t*9))/R;
+    const v=w*Math.exp(-t*55)*1.2+l2*5*Math.exp(-t*3.4)+Math.sin(ph)*1.1*Math.exp(-t*5);
+    d[i]=Math.tanh(v*1.8)*Math.min(1,(1.3-t)*8);top=Math.max(top,Math.abs(d[i]))}
+  for(let i=0;i<n;i++)d[i]*=.98/top;return b}
 function tone(f,t,at=0){if(!opt.sound||!ac)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+at;o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.35,s);g.gain.exponentialRampToValueAtTime(.001,s+t);o.connect(g).connect(ac.destination);o.start(s);o.stop(s+t)}
-function boom(){if(!opt.sound||!ac)return;const n=ac.sampleRate*.9,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**3;
-  const s=ac.createBufferSource(),f=ac.createBiquadFilter();s.buffer=b;f.type='lowpass';f.frequency.setValueAtTime(2400,ac.currentTime);f.frequency.exponentialRampToValueAtTime(90,ac.currentTime+.7);s.connect(f).connect(ac.destination);s.start();tone(70,.6)}
+function boom(){if(!opt.sound||!ac)return;const go=()=>{const s=ac.createBufferSource();s.buffer=boomBuf;s.connect(ac.destination);s.start()};
+  if(ac.state==='running')go();else ac.resume().then(go).catch(()=>{})}
 function win(){[523,659,784,1047].forEach((f,i)=>tone(f,.3,i*.13))}
 
 /* ---------- desenho ---------- */
@@ -291,7 +333,7 @@ function grid(color,inner){       // moldura forte por fora, linhas internas mai
   for(let l=1;l<N;l++){line(g2p(l,0),g2p(l,N));line(g2p(0,l),g2p(N,l))}
   ctx.globalAlpha=1;path(quadOf(H));ctx.lineJoin='round';ctx.strokeStyle='rgba(0,0,0,.55)';ctx.lineWidth=w*3.2;ctx.stroke();ctx.strokeStyle=color;ctx.lineWidth=w*1.8;ctx.stroke()}
 function corners(q){const r=13*(view.width/view.clientWidth||1);
-  q.forEach((p,i)=>{ctx.beginPath();ctx.arc(p[0]*scale,p[1]*scale,r*(drag?.i===i?1.4:1),0,7);ctx.fillStyle='rgba(255,106,31,.45)';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=r/5;ctx.stroke()})}
+  q.forEach((p,i)=>{ctx.beginPath();ctx.arc(Math.min(view.width-r*1.15,Math.max(r*1.15,p[0]*scale)),Math.min(view.height-r*1.15,Math.max(r*1.15,p[1]*scale)),r*(drag?.i===i?1.4:1),0,7);ctx.fillStyle='rgba(255,106,31,.45)';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=r/5;ctx.stroke()})}
 function render(now){
   ctx.setTransform(1,0,0,1,0,0);let flash=0;
   if(cells&&!still)for(const c of cells)if(c.boom)flash=Math.max(flash,1-(now-c.t)/350);
@@ -318,19 +360,19 @@ function loop(now){
   if(mode==='play'&&isLive()&&!drag?.moved&&now-lastA>45){lastA=now;
     const d=grab();
     if(track(d)){if(lost>12)say('Achei o quadrado','Pode continuar');lost=0;if(cells&&opt.auto&&ref)watch(d,now)}
-    else if(++lost===12)say('Perdi o quadrado','Encaixe a fita na moldura ou arraste os cantos')}
+    else if(++lost===12)say('Perdi o quadrado','Traga a fita inteira para a tela ou arraste os cantos')}
   render(now)}
 function sized(){const w=source.videoWidth||source.width,h=source.videoHeight||source.height,k=480/Math.max(320,Math.min(w,h)),a=Math.round(w*Math.min(1,k)),b=Math.round(h*Math.min(1,k));
   if(a===sw&&b===sh)return false;sw=small.width=a;sh=small.height=b;quad=H=null;layout();return true}
 
 /* ---------- telas ---------- */
 function toAlign(){mode='align';tpl=ref=null;
-  if(H)quad=quadOf(H);
+  if(H){quad=clampQ(quadOf(H));if(!convex(quad))quad=null}
   quad??=[[.24,.5],[.76,.5],[.93,.8],[.07,.8]].map(([x,y])=>[x*sw,y*sh]);
   H=fromQuad(quad);$('align').hidden=false;$('play').hidden=true;$('rows').hidden=true;layout();
   say('Alinhe os 4 cantos','Arraste até os cantos da fita, com o chão vazio')}
 function calibrate(){lost=0;if(isLive()){const d=grab();makeTpl(d);ref=floor(d)}}
-function toPlay(){if(isLive())quad=snapQuad(quad,.03);   // corrige o tremor da mão no último instante
+function toPlay(){if(isLive())quad=clampQ(snapQuad(quad,.03));   // corrige o tremor da mão no último instante
   H=fromQuad(quad);if(!H)return;mode='play';lost=0;
   calibrate();
   $('align').hidden=true;$('play').hidden=false;$('auto').disabled=!isLive();layout();
@@ -348,12 +390,12 @@ $('photo').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return
   im.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,1600/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);enter(c)};
   im.onerror=()=>fail('Não consegui abrir essa imagem. Tente outra foto. O link do jogo:');im.src=u};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(PAGE_URL);$('copy').textContent='Link copiado'}catch{$('copy').textContent='Segure o link acima para copiar'}};
-$('snap').onclick=()=>{quad=snapQuad(quad);H=fromQuad(quad);say('Encaixado','Se algum canto ficou fora, arraste')};
-$('ok').onclick=()=>{audio();toPlay()};$('back').onclick=home;$('re').onclick=toAlign;
+$('snap').onclick=()=>{quad=clampQ(snapQuad(quad));H=fromQuad(quad);say('Encaixado','Se algum canto ficou fora, arraste')};
+$('ok').onclick=()=>{audio();toPlay()};$('back').onclick=home;$('center').onclick=()=>{quad=H=null;toAlign()};$('re').onclick=toAlign;
 $('draw').onclick=()=>{audio();deal()};$('wipe').onclick=wipe;$('again').onclick=reset;
 const paint=()=>{document.querySelectorAll('#levels [data-n]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.n===opt.n));for(const k of['auto','hide','sound'])$(k).setAttribute('aria-pressed',!!opt[k]);keep()};
 document.querySelectorAll('#levels [data-n]').forEach(b=>b.onclick=()=>{opt.n=+b.dataset.n;paint();deal()});
-for(const k of['auto','hide','sound'])$(k).onclick=()=>{opt[k]=!opt[k];locked=won;last=null;fired=-1;paint()};
+for(const k of['auto','hide','sound'])$(k).onclick=()=>{opt[k]=!opt[k];locked=won;last=null;fired=-1;paint();if(k==='sound'&&opt.sound){audio();boom()}};
 paint();
 
 /* ---------- toque ---------- */
@@ -368,8 +410,8 @@ view.onpointermove=e=>{if(!drag||e.pointerId!==drag.id)return;const p=at(e);
   if(!drag.moved){if(Math.hypot(p[0]-drag.p[0],p[1]-drag.p[1])<drag.slop)return;drag.moved=true;quad=quadOf(H);say('Ajustando o canto','Solte em cima da fita')}
   const q=quad.map(a=>[...a]);
   q[drag.i]=[Math.min(sw,Math.max(0,p[0]+drag.dx)),Math.min(sh,Math.max(0,p[1]+drag.dy))];
-  const s=q.map((a,i)=>{const b=q[(i+1)%4],c=q[(i+2)%4];return(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])});
-  if(s.every(v=>v>80)){quad=q;H=fromQuad(q)}};
+  const c=clampQ(q);q[drag.i]=c[drag.i];
+  if(convex(q)){quad=q;H=fromQuad(q)}};
 view.onpointerup=view.onpointercancel=e=>{if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;if(mode!=='play')return;
   if(!d.moved){if(e.type==='pointerup')hit(d.p);return}
   calibrate();last=null;fired=-1;if(!won){locked=isLive()&&opt.auto&&!!cells;clearSince=performance.now()}
