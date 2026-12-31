@@ -100,6 +100,7 @@ const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /* ---------- estado ---------- */
 let source=null, stream=null, mode='start', sw=0, sh=0, scale=1;
+let drag=null;            // canto sendo arrastado
 let quad=null;            // 4 cantos em px do quadro pequeno: longe-esq, longe-dir, perto-dir, perto-esq
 let H=null;               // plano da grade [-1,1]² → px do quadro pequeno
 let cells=null;           // [{bomb,boom,safe,t}]
@@ -283,19 +284,22 @@ function layout(){if(!sw)return;const s=$('stage'),k=Math.min(s.clientWidth/sw,s
   view.width=w*dpr;view.height=h*dpr;scale=view.width/sw}
 function path(pts){ctx.beginPath();pts.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](p[0]*scale,p[1]*scale));ctx.closePath()}
 const cellPath=(c,r,m=.05)=>path([g2p(c+m,r+m),g2p(c+1-m,r+m),g2p(c+1-m,r+1-m),g2p(c+m,r+1-m)]);
+function grid(color,inner){       // moldura forte por fora, linhas internas mais leves
+  const w=Math.max(2,scale*1.2);
+  const line=(a,b)=>{ctx.beginPath();ctx.moveTo(a[0]*scale,a[1]*scale);ctx.lineTo(b[0]*scale,b[1]*scale);ctx.stroke()};
+  ctx.strokeStyle=color;ctx.lineWidth=w;ctx.globalAlpha=inner;
+  for(let l=1;l<N;l++){line(g2p(l,0),g2p(l,N));line(g2p(0,l),g2p(N,l))}
+  ctx.globalAlpha=1;path(quadOf(H));ctx.lineJoin='round';ctx.strokeStyle='rgba(0,0,0,.55)';ctx.lineWidth=w*3.2;ctx.stroke();ctx.strokeStyle=color;ctx.lineWidth=w*1.8;ctx.stroke()}
+function corners(q){const r=13*(view.width/view.clientWidth||1);
+  q.forEach((p,i)=>{ctx.beginPath();ctx.arc(p[0]*scale,p[1]*scale,r*(drag?.i===i?1.4:1),0,7);ctx.fillStyle='rgba(255,106,31,.45)';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=r/5;ctx.stroke()})}
 function render(now){
   ctx.setTransform(1,0,0,1,0,0);let flash=0;
   if(cells&&!still)for(const c of cells)if(c.boom)flash=Math.max(flash,1-(now-c.t)/350);
   if(flash>0)ctx.translate((Math.random()-.5)*16*flash,(Math.random()-.5)*16*flash);
   ctx.drawImage(source,0,0,view.width,view.height);if(!H)return;
-  if(mode==='align'){
-    ctx.lineWidth=Math.max(2,scale*1.2);ctx.strokeStyle='#ff6a1f';
-    for(let l=0;l<=N;l++){ctx.beginPath();for(const[a,b]of[[g2p(l,0),g2p(l,N)],[g2p(0,l),g2p(N,l)]]){ctx.moveTo(a[0]*scale,a[1]*scale);ctx.lineTo(b[0]*scale,b[1]*scale)}ctx.stroke()}
-    const r=13*(view.width/view.clientWidth||1);
-    quad.forEach((p,i)=>{ctx.beginPath();ctx.arc(p[0]*scale,p[1]*scale,r*(drag?.i===i?1.4:1),0,7);ctx.fillStyle='rgba(255,106,31,.35)';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=r/5;ctx.stroke()});
-    return}
-  if(!cells)return;
-  for(let r=0;r<N;r++)for(let c=0;c<N;c++){const k=cells[r*N+c];
+  if(mode==='align'){grid('#ff6a1f',1);corners(quad);return}
+  grid(lost>12?'#ff6a1f':'#fff',.45);
+  if(cells)for(let r=0;r<N;r++)for(let c=0;c<N;c++){const k=cells[r*N+c];
     if(k.safe){cellPath(c,r);ctx.fillStyle='rgba(60,220,80,.42)';ctx.fill()}
     const on=k.boom||(k.bomb&&!opt.hide);if(!on)continue;
     const p=g2p(c+.5,r+.5),a=g2p(c,r+.5),b=g2p(c+1,r+.5),t=g2p(c+.5,r),u=g2p(c+.5,r+1);
@@ -303,6 +307,7 @@ function render(now){
     let z=Math.min(w*.8,h*1.35)*scale,pop=k.boom?(now-k.t)/450:1;
     if(k.boom&&pop<1&&!still)z*=1+2.2*(1-pop)**2;
     ctx.drawImage(k.boom?BANG:BOMB,p[0]*scale-z/2,p[1]*scale-z*.55,z,z)}
+  corners(quadOf(H));
   if(flash>0){ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=`rgba(255,150,40,${flash*.45})`;ctx.fillRect(0,0,view.width,view.height)}}
 
 /* ---------- laço ---------- */
@@ -310,10 +315,10 @@ let lastA=0;
 function loop(now){
   if(mode==='start')return;requestAnimationFrame(loop);
   if(isLive()){if(vid.readyState<2)return;if(sized()){toAlign()}}
-  if(mode==='play'&&isLive()&&now-lastA>45){lastA=now;
+  if(mode==='play'&&isLive()&&!drag?.moved&&now-lastA>45){lastA=now;
     const d=grab();
     if(track(d)){if(lost>12)say('Achei o quadrado','Pode continuar');lost=0;if(cells&&opt.auto&&ref)watch(d,now)}
-    else if(++lost===12)say('Perdi o quadrado','Volte o celular para a posição ou toque em Realinhar')}
+    else if(++lost===12)say('Perdi o quadrado','Encaixe a fita na moldura ou arraste os cantos')}
   render(now)}
 function sized(){const w=source.videoWidth||source.width,h=source.videoHeight||source.height,k=480/Math.max(320,Math.min(w,h)),a=Math.round(w*Math.min(1,k)),b=Math.round(h*Math.min(1,k));
   if(a===sw&&b===sh)return false;sw=small.width=a;sh=small.height=b;quad=H=null;layout();return true}
@@ -324,9 +329,10 @@ function toAlign(){mode='align';tpl=ref=null;
   quad??=[[.24,.5],[.76,.5],[.93,.8],[.07,.8]].map(([x,y])=>[x*sw,y*sh]);
   H=fromQuad(quad);$('align').hidden=false;$('play').hidden=true;$('rows').hidden=true;layout();
   say('Alinhe os 4 cantos','Arraste até os cantos da fita, com o chão vazio')}
+function calibrate(){lost=0;if(isLive()){const d=grab();makeTpl(d);ref=floor(d)}}
 function toPlay(){if(isLive())quad=snapQuad(quad,.03);   // corrige o tremor da mão no último instante
   H=fromQuad(quad);if(!H)return;mode='play';lost=0;
-  if(isLive()){const d=grab();makeTpl(d);ref=floor(d)}
+  calibrate();
   $('align').hidden=true;$('play').hidden=false;$('auto').disabled=!isLive();layout();
   if(cells){fresh();say('Alinhado','Pode continuar')}else deal();rows()}
 function enter(src){source=src;$('start').hidden=true;$('app').hidden=false;sw=sh=0;cells=null;mode='align';if(src!==vid||vid.videoWidth){sized();toAlign()}requestAnimationFrame(loop)}
@@ -351,15 +357,23 @@ for(const k of['auto','hide','sound'])$(k).onclick=()=>{opt[k]=!opt[k];locked=wo
 paint();
 
 /* ---------- toque ---------- */
-let drag=null;const at=e=>{const b=view.getBoundingClientRect();return[(e.clientX-b.left)/b.width*sw,(e.clientY-b.top)/b.height*sh]};
-view.onpointerdown=e=>{const p=at(e);
-  if(mode==='align'){let i=0,m=1e9;quad.forEach((q,k)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<m){m=d;i=k}});drag={i,dx:quad[i][0]-p[0],dy:quad[i][1]-p[1]};try{view.setPointerCapture(e.pointerId)}catch{}}
-  else if(cells&&H){const g=map(inv(H),p[0],p[1]),c=Math.floor((g[0]+1)/2*N),r=Math.floor((g[1]+1)/2*N);if(c>=0&&r>=0&&c<N&&r<N)tap(r*N+c)}};
-view.onpointermove=e=>{if(!drag)return;const p=at(e),q=quad.map(a=>[...a]);
+const at=e=>{const b=view.getBoundingClientRect();return[(e.clientX-b.left)/b.width*sw,(e.clientY-b.top)/b.height*sh]};
+const hit=p=>{if(!cells||!H)return;const g=map(inv(H),p[0],p[1]),c=Math.floor((g[0]+1)/2*N),r=Math.floor((g[1]+1)/2*N);if(c>=0&&r>=0&&c<N&&r<N)tap(r*N+c)};
+view.onpointerdown=e=>{if(!H||drag)return;const p=at(e),q=mode==='align'?quad:quadOf(H);let i=0,m=1e9;
+  q.forEach((a,k)=>{const d=Math.hypot(a[0]-p[0],a[1]-p[1]);if(d<m){m=d;i=k}});
+  const px=sw/view.clientWidth;                       // px da análise por px de tela
+  if(mode==='play'&&m>30*px)return hit(p);            // no jogo, só os cantos arrastam
+  drag={i,p,dx:q[i][0]-p[0],dy:q[i][1]-p[1],moved:mode==='align',slop:8*px,id:e.pointerId};try{view.setPointerCapture(e.pointerId)}catch{}};
+view.onpointermove=e=>{if(!drag||e.pointerId!==drag.id)return;const p=at(e);
+  if(!drag.moved){if(Math.hypot(p[0]-drag.p[0],p[1]-drag.p[1])<drag.slop)return;drag.moved=true;quad=quadOf(H);say('Ajustando o canto','Solte em cima da fita')}
+  const q=quad.map(a=>[...a]);
   q[drag.i]=[Math.min(sw,Math.max(0,p[0]+drag.dx)),Math.min(sh,Math.max(0,p[1]+drag.dy))];
   const s=q.map((a,i)=>{const b=q[(i+1)%4],c=q[(i+2)%4];return(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])});
   if(s.every(v=>v>80)){quad=q;H=fromQuad(q)}};
-view.onpointerup=view.onpointercancel=()=>drag=null;
+view.onpointerup=view.onpointercancel=e=>{if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;if(mode!=='play')return;
+  if(!d.moved){if(e.type==='pointerup')hit(d.p);return}
+  calibrate();last=null;fired=-1;if(!won){locked=isLive()&&opt.auto&&!!cells;clearSince=performance.now()}
+  say('Canto ajustado','As bombas continuam nas mesmas casas')};
 const ro=new ResizeObserver(layout);ro.observe($('stage'));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&isLive()&&stream)vid.play().catch(()=>{})});
 
