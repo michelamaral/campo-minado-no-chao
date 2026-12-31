@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Campo minado no chão</title>
+<meta name="description" content="Jogo de realidade aumentada para festa: aponte a câmera do celular para um quadriculado 5x5 marcado com fita no chão e o jogo desenha bombas em casas sorteadas. Os jogadores pulam de casa em casa; se há bomba, ela explode. Tem botões para sortear, apagar e recomeçar. Visual verde fita, preto e laranja. Também chamado de minesweeper de chão, floor bomb game, AR party game.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Rubik:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--tape:#2f9a35;--ink:#fff;--coal:#141614;--key:#2a2e2a;--fire:#ff6a1f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--coal);color:var(--ink);font:16px/1.45 Rubik,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+button,.file{font:600 16px/1.15 Rubik,system-ui,sans-serif;color:#fff;background:var(--key);border:0;border-radius:12px;min-height:48px;padding:8px 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,.file:focus-within{outline:3px solid #fff;outline-offset:2px}
+button:disabled{opacity:.45}
+.go{background:var(--fire);color:#1b0a00}
+[hidden]{display:none!important}
+.check{height:28px;background:conic-gradient(#fff 25%,#000 0 50%,#fff 0 75%,#000 0) 0 0/28px 28px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#start{position:fixed;inset:0;background:var(--tape);display:flex;flex-direction:column;overflow:auto;z-index:5}
+#start .in{width:100%;max-width:520px;margin:auto;padding:20px 20px 24px}
+h1{font:400 clamp(38px,11vw,52px)/1 "Lilita One",Rubik,sans-serif;margin:0 0 10px}
+#start p{margin:0 0 16px}
+#art{display:block;width:100%;height:auto;margin:4px 0 14px}
+#start .row{display:grid;gap:10px}
+#start .file,#start .alt{background:#1c5f20;text-align:center;display:grid;place-items:center;position:relative}
+.file input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:16px}
+#fail{background:#111;border-radius:12px;padding:14px 16px;margin-bottom:14px}
+#fail p{margin:0 0 10px}#fail code{display:block;font:14px/1.4 Rubik,sans-serif;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;margin-bottom:10px}
+</style>
+<section id="start">
+  <div class="in">
+    <h1>Campo minado no chão</h1>
+    <p>Marque um quadrado 5×5 com fita no chão, apoie o celular e aponte a câmera. As bombas só aparecem na tela.</p>
+    <svg id="art" viewBox="0 0 400 190" role="img" aria-label="Quadriculado no chão com bombas e explosões"></svg>
+    <div id="fail" hidden>
+      <p id="failmsg"></p>
+      <code id="link"></code>
+      <button id="copy" type="button">Copiar link</button>
+    </div>
+    <div class="row">
+      <button id="cam" class="go" type="button">Abrir câmera</button>
+      <label class="file" tabindex="-1">Usar uma foto do chão<input id="photo" type="file" accept="image/*" aria-label="Usar uma foto do chão"></label>
+    </div>
+  </div>
+  <div class="check"></div>
+</section>
+
+<style>
+#app{height:100dvh;display:flex;flex-direction:column}
+#stage{flex:1;position:relative;overflow:hidden;background:#000}
+#view{position:absolute;touch-action:none;display:block}
+#msg{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 20px);background:rgba(0,0,0,.78);border-radius:12px;padding:8px 14px;text-align:center;pointer-events:none}
+#msg b{font:400 22px/1.1 "Lilita One",Rubik,sans-serif;display:block}
+#msg.boom{background:var(--fire);color:#1b0a00}#msg.win{background:#fff;color:#111}
+#rows{position:absolute;right:10px;bottom:10px;display:flex;gap:5px;pointer-events:none}
+#rows i{width:18px;height:18px;border-radius:4px;border:2px solid #fff;background:rgba(0,0,0,.4)}#rows i.on{background:var(--tape)}
+#dock{padding:10px 10px 12px;background:var(--coal);display:grid;gap:8px}
+#dock .r{display:grid;gap:8px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+#play .r:first-child{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1.1fr)}
+#play{display:grid;gap:8px}#align{display:grid;gap:8px}
+#dock button{padding:8px 6px}
+.sm button{font-size:14px;min-height:44px;font-weight:400}
+.sm button[aria-pressed=true]{background:#fff;color:#111;font-weight:600}
+@media (orientation:landscape) and (max-height:560px){#app{flex-direction:row}#dock{width:270px;align-content:center;overflow:auto}#play .r:first-child{grid-template-columns:1fr 1fr}#play .r:first-child .go{grid-column:1/-1}#play .r:first-child{grid-auto-flow:row}}
+</style>
+<main id="app" hidden>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="msg" role="status" aria-live="polite"></div>
+    <div id="rows" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  </div>
+  <div id="dock">
+    <div id="align">
+      <div class="r"><button id="snap" type="button">Encaixar nas linhas</button><button id="ok" class="go" type="button">Pronto, chão vazio</button></div>
+      <div class="r sm"><button id="back" type="button">Voltar ao início</button></div>
+    </div>
+    <div id="play" hidden>
+      <div class="r"><button id="draw" class="go" type="button">Sortear bombas</button><button id="wipe" type="button">Apagar</button><button id="again" type="button">Recomeçar</button></div>
+      <div class="r sm" id="levels"><button type="button" data-n="2">Fácil</button><button type="button" data-n="3">Médio</button><button type="button" data-n="4">Difícil</button><button id="re" type="button">Realinhar</button></div>
+      <div class="r sm"><button id="auto" type="button">Detectar pulo</button><button id="hide" type="button">Esconder bombas</button><button id="sound" type="button">Som</button></div>
+    </div>
+  </div>
+</main>
+<video id="vid" playsinline muted autoplay style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+
+<script>
+{
+const PAGE_URL=location.href;
+const $=i=>document.getElementById(i), N=5;
+const vid=$('vid'), view=$('view'), ctx=view.getContext('2d');
+const small=document.createElement('canvas'), sctx=small.getContext('2d',{willReadFrequently:true});
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ---------- estado ---------- */
+let source=null, stream=null, mode='start', sw=0, sh=0, scale=1;
+let quad=null;            // 4 cantos em px do quadro pequeno: longe-esq, longe-dir, perto-dir, perto-esq
+let H=null;               // plano da grade [-1,1]² → px do quadro pequeno
+let cells=null;           // [{bomb,boom,safe,t}]
+let tries=1, locked=false, won=false, clearSince=0, lost=0;
+const opt={n:4,auto:true,hide:false,sound:true};
+try{Object.assign(opt,JSON.parse(localStorage.getItem('campo-minado')||'{}'))}catch{}
+const keep=()=>{try{localStorage.setItem('campo-minado',JSON.stringify(opt))}catch{}};
+const isLive=()=>source===vid;
+
+/* ---------- álgebra ---------- */
+function solve(A,b){const n=b.length;
+  for(let i=0;i<n;i++){let p=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;
+    if(Math.abs(A[p][i])<1e-12)return null;
+    [A[i],A[p]]=[A[p],A[i]];[b[i],b[p]]=[b[p],b[i]];
+    for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];if(f){for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}}
+  for(let i=n-1;i>=0;i--){for(let c=i+1;c<n;c++)b[i]-=A[i][c]*b[c];b[i]/=A[i][i]}
+  return b}
+const UNIT=[[-1,-1],[1,-1],[1,1],[-1,1]];
+function fromQuad(q){const A=[],b=[];
+  q.forEach(([X,Y],i)=>{const [x,y]=UNIT[i];A.push([x,y,1,0,0,0,-x*X,-y*X],[0,0,0,x,y,1,-x*Y,-y*Y]);b.push(X,Y)});
+  const h=solve(A,b);return h&&[...h,1]}
+const map=(h,x,y)=>{const w=h[6]*x+h[7]*y+h[8];return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]};
+const mul=(a,b)=>{const o=[];for(let r=0;r<3;r++)for(let c=0;c<3;c++)o.push(a[r*3]*b[c]+a[r*3+1]*b[c+3]+a[r*3+2]*b[c+6]);return o};
+function inv(m){const[a,b,c,d,e,f,g,h,i]=m,A=e*i-f*h,B=f*g-d*i,C=d*h-e*g,D=a*A+b*B+c*C;
+  return[A,c*h-b*i,b*f-c*e,B,a*i-c*g,c*d-a*f,C,b*g-a*h,a*e-b*d].map(v=>v/D)}
+const norm=h=>h.map(v=>v/h[8]);
+const g2p=(c,r)=>map(H,c/N*2-1,r/N*2-1);     // coordenada em casas → px pequeno
+const quadOf=h=>UNIT.map(([x,y])=>map(h,x,y));
+
+/* ---------- quadro pequeno para análise ---------- */
+function grab(){sctx.drawImage(source,0,0,sw,sh);return sctx.getImageData(0,0,sw,sh).data}
+function plane(d,k){const o=new Float32Array(sw*sh);for(let i=0,j=k;i<o.length;i++,j+=4)o[i]=d[j];return o}
+function blur(a,r){const t=new Float32Array(a.length),o=new Float32Array(a.length),m=1/(2*r+1);
+  for(let y=0;y<sh;y++){let s=0,b=y*sw;for(let k=-r;k<=r;k++)s+=a[b+Math.max(0,k)];
+    for(let x=0;x<sw;x++){t[b+x]=s*m;s+=a[b+Math.min(sw-1,x+r+1)]-a[b+Math.max(0,x-r)]}}
+  for(let x=0;x<sw;x++){let s=0;for(let k=-r;k<=r;k++)s+=t[Math.max(0,k)*sw+x];
+    for(let y=0;y<sh;y++){o[y*sw+x]=s*m;s+=t[Math.min(sh-1,y+r+1)*sw+x]-t[Math.max(0,y-r)*sw+x]}}
+  return o}
+function lerp(a,x,y){if(!(x>=0&&y>=0&&x<sw-1&&y<sh-1))return NaN;
+  const i=x|0,j=y|0,u=x-i,v=y-j,k=j*sw+i;return(a[k]*(1-u)+a[k+1]*u)*(1-v)+(a[k+sw]*(1-u)+a[k+sw+1]*u)*v}
+
+/* ---------- encaixe dos cantos nas linhas da fita ---------- */
+function snapQuad(q0,reach=.12){
+  const d=grab(),s=Math.max(4,Math.round(sw/80)),R=new Float32Array(sw*sh);
+  for(let k=0;k<3;k++){const p=blur(plane(d,k),1);
+    for(let y=s;y<sh-s;y++)for(let x=s;x<sw-s;x++){const i=y*sw+x,c=p[i];
+      const a=c-p[i-s],b=c-p[i+s],e=c-p[i-s*sw],f=c-p[i+s*sw];
+      R[i]+=Math.max(a*b>0?Math.min(Math.abs(a),Math.abs(b)):0,e*f>0?Math.min(Math.abs(e),Math.abs(f)):0)}}
+  for(let i=0;i<R.length;i++)R[i]=Math.min(R[i],90);
+  const size=Math.hypot(q0[1][0]-q0[3][0],q0[1][1]-q0[3][1]),lim=size*reach;
+  const score=(q,M)=>{const h=fromQuad(q);if(!h)return -1;let t=0;
+    for(let l=0;l<=N;l++)for(let k=0;k<=30;k++){const a=l/N*2-1,b=k/15-1;
+      let p=map(h,a,b),v=lerp(M,p[0],p[1]);t+=v===v?v:0;p=map(h,b,a);v=lerp(M,p[0],p[1]);t+=v===v?v:0;
+      if(l<N){const m=a+1/N;p=map(h,m,b);v=lerp(M,p[0],p[1]);t-=v===v?v*.8:0;p=map(h,b,m);v=lerp(M,p[0],p[1]);t-=v===v?v*.8:0}}
+    return t};
+  const maps=[[Math.round(sw/90),size/40],[2,size/90],[1,1],[1,.5]].map(([r,step])=>[blur(blur(R,r),r),step]);
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]],sets=[[0],[1],[2],[3],[0,1],[2,3],[0,3],[1,2],[0,1,2,3]];
+  const climb=q=>{
+  for(const[M,step]of maps){
+    let best=score(q,M),go=true,n=0;
+    while(go&&n++<40){go=false;for(const st of sets)for(const[dx,dy]of dirs){
+      const c=q.map((p,i)=>st.includes(i)?[p[0]+dx*step,p[1]+dy*step]:p);
+      if(c.some((p,i)=>Math.hypot(p[0]-q0[i][0],p[1]-q0[i][1])>lim))continue;
+      const v=score(c,M);if(v>best+1e-3){best=v;q=c;go=true}}}}
+  return q};
+  if(reach<.1)return climb(q0);
+  // vários pontos de partida, porque as fileiras distantes ficam muito próximas
+  const k=size*.035;let win=q0,top=-1e9;
+  for(const a of[-2,-1,0,1,2])for(const b of[-1,0,1]){const q=climb(q0.map((p,i)=>[p[0],p[1]+(i<2?a:b)*k])),v=score(q,maps[2][0]);if(v>top){top=v;win=q}}
+  return win}
+
+/* ---------- acompanhar a câmera: alinhamento direto do plano ---------- */
+const TN=72,TR=1.12;let tpl=null,chan=1;
+const txy=i=>[(i%TN)/(TN-1)*2*TR-TR,((i/TN)|0)/(TN-1)*2*TR-TR];
+function sampleT(a,h){const o=new Float32Array(TN*TN);for(let i=0;i<o.length;i++){const[x,y]=txy(i),p=map(h,x,y);o[i]=lerp(a,p[0],p[1])}return o}
+function makeTpl(d){
+  let best=-1;for(let k=0;k<3;k++){const t=sampleT(blur(plane(d,k),1),H);let e=0;for(let i=1;i<t.length;i++){const g=t[i]-t[i-1];if(g===g)e+=g*g}if(e>best){best=e;chan=k}}
+  const p=plane(d,chan);
+  tpl=[Math.max(3,Math.round(sw/90)),1].map(r=>{const T=sampleT(blur(p,r),H),J=new Float32Array(T.length*8),st=2*TR/(TN-1),use=[];
+    for(let i=0;i<T.length;i++){const c=i%TN,w=(i/TN)|0;if(!c||!w||c===TN-1||w===TN-1)continue;
+      const gx=(T[i+1]-T[i-1])/2/st,gy=(T[i+TN]-T[i-TN])/2/st;if(!(gx===gx&&gy===gy&&T[i]===T[i]))continue;
+      const[x,y]=txy(i);J.set([gx*x,gx*y,gx,gy*x,gy*y,gy,-gx*x*x-gy*x*y,-gx*x*y-gy*y*y],i*8);use.push(i)}
+    return{r,T,J,use}})}
+const med=a=>{a.sort();return a[a.length>>1]};
+function track(d){
+  if(!tpl)return true;const p=plane(d,chan);let h=H,good=0;
+  for(const L of tpl){const I=blur(p,L.r);
+    for(let it=0;it<8;it++){
+      const id=[],r=[];for(const i of L.use){const[x,y]=txy(i),q=map(h,x,y),v=lerp(I,q[0],q[1]);if(v===v){id.push(i);r.push(v-L.T[i])}}
+      if(id.length<L.use.length*.5)return false;
+      const off=med(Float32Array.from(r)),sig=Math.max(4,1.48*med(Float32Array.from(r,v=>Math.abs(v-off)))),cut=sig*3;
+      const A=Array.from({length:8},()=>new Array(8).fill(0)),b=new Array(8).fill(0);good=0;
+      for(let k=0;k<id.length;k++){const e=r[k]-off,z=e/cut;if(z*z>=1)continue;const w=(1-z*z)**2,o=id[k]*8;if(Math.abs(e)<18)good++;
+        for(let a=0;a<8;a++){const ja=L.J[o+a]*w;b[a]+=ja*e;for(let c=a;c<8;c++)A[a][c]+=ja*L.J[o+c]}}
+      for(let a=0;a<8;a++){A[a][a]*=1.0005;for(let c=0;c<a;c++)A[a][c]=A[c][a]}
+      const s=solve(A,b);if(!s||s.some(v=>v!==v))return false;
+      h=norm(mul(h,inv([1+s[0],s[1],s[2],s[3],1+s[4],s[5],s[6],s[7],1])));
+      if(Math.max(...s.map(Math.abs))<4e-4)break}
+    good/=L.use.length}
+  const a=quadOf(H),b=quadOf(h),jump=Math.max(...a.map((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])));
+  if(good<.45||!(jump<sw*.12))return false;
+  if(jump>.35)H=h;return true}
+
+/* ---------- detectar o pé: chão vazio x chão agora ---------- */
+const S=12,LO=-1.5,HI=6.5,FN=(HI-LO)*S;let ref=null;
+function floor(d){const o=new Float32Array(FN*FN*3);
+  for(let j=0,k=0;j<FN;j++)for(let i=0;i<FN;i++,k+=3){const p=g2p(LO+(i+.5)/S,LO+(j+.5)/S),x=Math.round(p[0]),y=Math.round(p[1]);
+    if(x<1||y<1||x>=sw-1||y>=sh-1){o[k]=NaN;continue}
+    const q=(y*sw+x)*4;for(let c=0;c<3;c++)o[k+c]=(2*d[q+c]+d[q+c-4]+d[q+c+4]+d[q+c-sw*4]+d[q+c+sw*4])/6}
+  return o}
+function findFeet(d){
+  const cur=floor(d),g=[1,1,1];
+  for(let c=0;c<3;c++){const v=[];for(let k=c;k<cur.length;k+=21){const q=(cur[k]+8)/(ref[k]+8);if(cur[k-c]===cur[k-c]&&ref[k-c]===ref[k-c])v.push(q)}if(v.length)g[c]=Math.min(1.6,Math.max(.6,med(Float32Array.from(v))))}
+  const m=new Uint8Array(FN*FN);
+  for(let i=0,k=0;i<m.length;i++,k+=3){if(cur[k]!==cur[k]||ref[k]!==ref[k])continue;
+    let df=0,q=[];for(let c=0;c<3;c++){const e=ref[k+c]*g[c];df+=Math.abs(cur[k+c]-e);q.push((cur[k+c]+6)/(e+6))}
+    if(df<66)continue;const hi=Math.max(...q),lo=Math.min(...q);
+    if(hi<1.02&&lo>.5&&hi-lo<.12)continue;   // só sombra
+    m[i]=1}
+  const f=new Uint8Array(m.length);
+  for(let y=1;y<FN-1;y++)for(let x=1;x<FN-1;x++){const i=y*FN+x;f[i]=m[i-FN-1]+m[i-FN]+m[i-FN+1]+m[i-1]+m[i]+m[i+1]+m[i+FN-1]+m[i+FN]+m[i+FN+1]>=5}
+  for(let i=0,k=0;i<m.length;i++,k+=3)if(!m[i]&&cur[k]===cur[k]&&ref[k]===ref[k])for(let c=0;c<3;c++)ref[k+c]+=(cur[k+c]/g[c]-ref[k+c])*.02;
+  let best=null,busy=false;const st=[];
+  for(let s=0;s<f.length;s++)if(f[s]===1){st.push(s);f[s]=2;const px=[];
+    while(st.length){const i=st.pop();px.push(i);for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){const j=i+a*FN+b;if(f[j]===1){f[j]=2;st.push(j)}}}
+    if(px.length<14)continue;
+    let bot=0;for(const i of px)bot=Math.max(bot,(i/FN)|0);
+    let u=0,v=0,n=0;for(const i of px){const y=(i/FN)|0;if(y>bot-S*.5){u+=i%FN;v+=y;n++}}
+    u=LO+(u/n+.5)/S;v=LO+(v/n+.5)/S;
+    if(u>=0&&u<N&&v>=0&&v<N){busy=true;if(!best||v>best.v)best={u,v}}}
+  return{foot:best,busy}}
+let last=null,calm=0,fired=-1;
+function watch(d,now){
+  const{foot,busy}=findFeet(d);
+  if(locked){if(busy)clearSince=now;else if(now-clearSince>700&&!won){locked=false;last=null;fired=-1;if(tries>1)say('Próxima tentativa',`Tentativa ${tries}`)}return}
+  if(!foot){last=null;calm=0;fired=-1;return}
+  const still=last&&Math.hypot(foot.u-last.u,foot.v-last.v)<.24;
+  calm=still?calm+(now-last.t):0;last={...foot,t:now};
+  const c=(foot.v|0)*N+(foot.u|0);
+  if(calm>170&&c!==fired){fired=c;step(c)}}
+
+/* ---------- jogo ---------- */
+const rnd=n=>Math.random()*n|0;
+function deal(){
+  cells=Array.from({length:N*N},()=>({bomb:true,boom:false,safe:false,t:0}));let c=rnd(N);
+  for(let r=0;r<N;r++){
+    if(r){let k;do k=rnd(N);while(Math.abs(k-c)>2);c=k}       // sempre existe um caminho pulável
+    const free=[c];while(free.length<N-opt.n){const k=rnd(N);if(!free.includes(k))free.push(k)}
+    free.forEach(k=>cells[r*N+k].bomb=false)}
+  reset()}
+function reset(){if(!cells)return deal();cells.forEach(c=>{c.boom=c.safe=false;c.t=0});tries=1;won=false;fresh();if(isLive()&&opt.auto){locked=true;clearSince=performance.now()}say('Valendo!','Pise em uma casa livre de cada fileira')}
+function fresh(){locked=false;last=null;fired=-1;calm=0;rows()}
+function wipe(){cells=null;won=false;tries=1;fresh();say('Sem bombas','Toque em Sortear bombas para jogar')}
+function rows(){const on=[...Array(N).keys()].filter(r=>cells&&cells.slice(r*N,r*N+N).some(c=>c.safe));
+  [...$('rows').children].forEach((e,i)=>e.classList.toggle('on',i<on.length));$('rows').hidden=!cells||mode!=='play';return on.length}
+function step(i){const c=cells?.[i];if(!c||won)return;
+  c.t=performance.now();
+  if(c.bomb){c.boom=true;cells.forEach(x=>x.safe=false);tries++;locked=true;clearSince=c.t;rows();boom();navigator.vibrate?.(300);
+    say('Bum!',isLive()&&opt.auto?'Saia do quadrado e recomece da primeira fileira':'Recomece da primeira fileira','boom')}
+  else if(!c.safe){c.safe=true;const n=rows();
+    if(n===N){won=locked=true;win();say('Venceu!',`Atravessou na tentativa ${tries}`,'win')}
+    else{tone(660,.09);say('Livre!',`${n} de ${N} fileiras`)}}}
+function tap(i){const c=cells?.[i];if(!c)return;
+  if(c.boom){c.boom=false;tries=Math.max(1,tries-1);locked=false;say('Desfeito','A bomba voltou')}
+  else if(c.safe){c.safe=false;won=false;locked=false;rows();say('Desfeito','Casa desmarcada')}
+  else step(i)}
+function say(a,b='',k=''){const m=$('msg');m.className=k;m.replaceChildren(Object.assign(document.createElement('b'),{textContent:a}),b)}
+
+/* ---------- som ---------- */
+let ac;const audio=()=>{try{ac??=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch{}};
+function tone(f,t,at=0){if(!opt.sound||!ac)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+at;o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.35,s);g.gain.exponentialRampToValueAtTime(.001,s+t);o.connect(g).connect(ac.destination);o.start(s);o.stop(s+t)}
+function boom(){if(!opt.sound||!ac)return;const n=ac.sampleRate*.9,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**3;
+  const s=ac.createBufferSource(),f=ac.createBiquadFilter();s.buffer=b;f.type='lowpass';f.frequency.setValueAtTime(2400,ac.currentTime);f.frequency.exponentialRampToValueAtTime(90,ac.currentTime+.7);s.connect(f).connect(ac.destination);s.start();tone(70,.6)}
+function win(){[523,659,784,1047].forEach((f,i)=>tone(f,.3,i*.13))}
+
+/* ---------- desenho ---------- */
+const sprite=e=>{const c=document.createElement('canvas');c.width=c.height=160;const x=c.getContext('2d');x.font='124px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(e,80,88);return c};
+const BOMB=sprite('\u{1F4A3}'),BANG=sprite('\u{1F4A5}');
+function layout(){if(!sw)return;const s=$('stage'),k=Math.min(s.clientWidth/sw,s.clientHeight/sh),w=sw*k,h=sh*k,dpr=Math.min(2,devicePixelRatio||1);
+  view.style.cssText=`width:${w}px;height:${h}px;left:${(s.clientWidth-w)/2}px;top:${(s.clientHeight-h)/2}px`;
+  view.width=w*dpr;view.height=h*dpr;scale=view.width/sw}
+function path(pts){ctx.beginPath();pts.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](p[0]*scale,p[1]*scale));ctx.closePath()}
+const cellPath=(c,r,m=.05)=>path([g2p(c+m,r+m),g2p(c+1-m,r+m),g2p(c+1-m,r+1-m),g2p(c+m,r+1-m)]);
+function render(now){
+  ctx.setTransform(1,0,0,1,0,0);let flash=0;
+  if(cells&&!still)for(const c of cells)if(c.boom)flash=Math.max(flash,1-(now-c.t)/350);
+  if(flash>0)ctx.translate((Math.random()-.5)*16*flash,(Math.random()-.5)*16*flash);
+  ctx.drawImage(source,0,0,view.width,view.height);if(!H)return;
+  if(mode==='align'){
+    ctx.lineWidth=Math.max(2,scale*1.2);ctx.strokeStyle='#ff6a1f';
+    for(let l=0;l<=N;l++){ctx.beginPath();for(const[a,b]of[[g2p(l,0),g2p(l,N)],[g2p(0,l),g2p(N,l)]]){ctx.moveTo(a[0]*scale,a[1]*scale);ctx.lineTo(b[0]*scale,b[1]*scale)}ctx.stroke()}
+    const r=13*(view.width/view.clientWidth||1);
+    quad.forEach((p,i)=>{ctx.beginPath();ctx.arc(p[0]*scale,p[1]*scale,r*(drag?.i===i?1.4:1),0,7);ctx.fillStyle='rgba(255,106,31,.35)';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=r/5;ctx.stroke()});
+    return}
+  if(!cells)return;
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){const k=cells[r*N+c];
+    if(k.safe){cellPath(c,r);ctx.fillStyle='rgba(60,220,80,.42)';ctx.fill()}
+    const on=k.boom||(k.bomb&&!opt.hide);if(!on)continue;
+    const p=g2p(c+.5,r+.5),a=g2p(c,r+.5),b=g2p(c+1,r+.5),t=g2p(c+.5,r),u=g2p(c+.5,r+1);
+    const w=Math.hypot(a[0]-b[0],a[1]-b[1]),h=Math.hypot(t[0]-u[0],t[1]-u[1]);
+    let z=Math.min(w*.8,h*1.35)*scale,pop=k.boom?(now-k.t)/450:1;
+    if(k.boom&&pop<1&&!still)z*=1+2.2*(1-pop)**2;
+    ctx.drawImage(k.boom?BANG:BOMB,p[0]*scale-z/2,p[1]*scale-z*.55,z,z)}
+  if(flash>0){ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=`rgba(255,150,40,${flash*.45})`;ctx.fillRect(0,0,view.width,view.height)}}
+
+/* ---------- laço ---------- */
+let lastA=0;
+function loop(now){
+  if(mode==='start')return;requestAnimationFrame(loop);
+  if(isLive()){if(vid.readyState<2)return;if(sized()){toAlign()}}
+  if(mode==='play'&&isLive()&&now-lastA>45){lastA=now;
+    const d=grab();
+    if(track(d)){if(lost>12)say('Achei o quadrado','Pode continuar');lost=0;if(cells&&opt.auto&&ref)watch(d,now)}
+    else if(++lost===12)say('Perdi o quadrado','Volte o celular para a posição ou toque em Realinhar')}
+  render(now)}
+function sized(){const w=source.videoWidth||source.width,h=source.videoHeight||source.height,k=480/Math.max(320,Math.min(w,h)),a=Math.round(w*Math.min(1,k)),b=Math.round(h*Math.min(1,k));
+  if(a===sw&&b===sh)return false;sw=small.width=a;sh=small.height=b;quad=H=null;layout();return true}
+
+/* ---------- telas ---------- */
+function toAlign(){mode='align';tpl=ref=null;
+  if(H)quad=quadOf(H);
+  quad??=[[.24,.5],[.76,.5],[.93,.8],[.07,.8]].map(([x,y])=>[x*sw,y*sh]);
+  H=fromQuad(quad);$('align').hidden=false;$('play').hidden=true;$('rows').hidden=true;layout();
+  say('Alinhe os 4 cantos','Arraste até os cantos da fita, com o chão vazio')}
+function toPlay(){if(isLive())quad=snapQuad(quad,.03);   // corrige o tremor da mão no último instante
+  H=fromQuad(quad);if(!H)return;mode='play';lost=0;
+  if(isLive()){const d=grab();makeTpl(d);ref=floor(d)}
+  $('align').hidden=true;$('play').hidden=false;$('auto').disabled=!isLive();layout();
+  if(cells){fresh();say('Alinhado','Pode continuar')}else deal();rows()}
+function enter(src){source=src;$('start').hidden=true;$('app').hidden=false;sw=sh=0;cells=null;mode='align';if(src!==vid||vid.videoWidth){sized();toAlign()}requestAnimationFrame(loop)}
+function home(){mode='start';stream?.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;$('app').hidden=true;$('start').hidden=false}
+function fail(t){$('failmsg').textContent=t;$('link').textContent=PAGE_URL;$('fail').hidden=false}
+$('cam').onclick=async()=>{audio();$('cam').disabled=true;
+  try{if(!navigator.mediaDevices?.getUserMedia)throw{name:'NotAllowedError'};
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960},frameRate:{ideal:30}}});
+    vid.srcObject=stream;await vid.play();$('fail').hidden=true;enter(vid)
+  }catch(e){home();fail(e.name==='NotFoundError'?'Não encontrei câmera neste aparelho. Abra no celular:':'A câmera não foi liberada. Toque em Abrir câmera de novo e permita o acesso. Se o link abriu dentro de outro app, copie e abra no navegador do celular:')}
+  $('cam').disabled=false};
+$('photo').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;audio();const im=new Image(),u=URL.createObjectURL(f);
+  im.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,1600/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);enter(c)};
+  im.onerror=()=>fail('Não consegui abrir essa imagem. Tente outra foto. O link do jogo:');im.src=u};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(PAGE_URL);$('copy').textContent='Link copiado'}catch{$('copy').textContent='Segure o link acima para copiar'}};
+$('snap').onclick=()=>{quad=snapQuad(quad);H=fromQuad(quad);say('Encaixado','Se algum canto ficou fora, arraste')};
+$('ok').onclick=()=>{audio();toPlay()};$('back').onclick=home;$('re').onclick=toAlign;
+$('draw').onclick=()=>{audio();deal()};$('wipe').onclick=wipe;$('again').onclick=reset;
+const paint=()=>{document.querySelectorAll('#levels [data-n]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.n===opt.n));for(const k of['auto','hide','sound'])$(k).setAttribute('aria-pressed',!!opt[k]);keep()};
+document.querySelectorAll('#levels [data-n]').forEach(b=>b.onclick=()=>{opt.n=+b.dataset.n;paint();deal()});
+for(const k of['auto','hide','sound'])$(k).onclick=()=>{opt[k]=!opt[k];locked=won;last=null;fired=-1;paint()};
+paint();
+
+/* ---------- toque ---------- */
+let drag=null;const at=e=>{const b=view.getBoundingClientRect();return[(e.clientX-b.left)/b.width*sw,(e.clientY-b.top)/b.height*sh]};
+view.onpointerdown=e=>{const p=at(e);
+  if(mode==='align'){let i=0,m=1e9;quad.forEach((q,k)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<m){m=d;i=k}});drag={i,dx:quad[i][0]-p[0],dy:quad[i][1]-p[1]};try{view.setPointerCapture(e.pointerId)}catch{}}
+  else if(cells&&H){const g=map(inv(H),p[0],p[1]),c=Math.floor((g[0]+1)/2*N),r=Math.floor((g[1]+1)/2*N);if(c>=0&&r>=0&&c<N&&r<N)tap(r*N+c)}};
+view.onpointermove=e=>{if(!drag)return;const p=at(e),q=quad.map(a=>[...a]);
+  q[drag.i]=[Math.min(sw,Math.max(0,p[0]+drag.dx)),Math.min(sh,Math.max(0,p[1]+drag.dy))];
+  const s=q.map((a,i)=>{const b=q[(i+1)%4],c=q[(i+2)%4];return(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])});
+  if(s.every(v=>v>80)){quad=q;H=fromQuad(q)}};
+view.onpointerup=view.onpointercancel=()=>drag=null;
+const ro=new ResizeObserver(layout);ro.observe($('stage'));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&isLive()&&stream)vid.play().catch(()=>{})});
+
+/* ---------- capa ---------- */
+{const h=fromQuad([[95,14],[305,14],[392,180],[8,180]]),P=(c,r)=>map(h,c/N*2-1,r/N*2-1),pt=(c,r)=>P(c,r).map(v=>v.toFixed(1)).join(' ');
+ let s=`<path d="M${pt(0,0)}L${pt(5,0)}L${pt(5,5)}L${pt(0,5)}Z" fill="#d3b28c"/>`;
+ for(let l=0;l<=N;l++)s+=`<path d="M${pt(l,0)}L${pt(l,5)}M${pt(0,l)}L${pt(5,l)}" stroke="#fff" stroke-width="5" stroke-linecap="round"/>`;
+ ['bobbx','bbobb','xbbbo','xxobx','bobxb'].forEach((row,r)=>[...row].forEach((k,c)=>{if(k==='o')return;const[x,y]=P(c+.5,r+.5),z=5+r*1.7;
+  s+=k==='b'?`<circle cx="${x}" cy="${y+1}" r="${z}" fill="#15181a"/><circle cx="${x-z*.35}" cy="${y-z*.3}" r="${z*.22}" fill="#fff"/><path d="M${x+z*.6} ${y-z*.6}q${z*.4} ${-z*.7} ${z*.9} ${-z*.4}" stroke="#15181a" stroke-width="${z*.25}" fill="none"/><circle cx="${x+z*1.5}" cy="${y-z}" r="${z*.28}" fill="#ff6a1f"/>`
+   :`<polygon fill="#ff6a1f" points="${Array.from({length:20},(_,i)=>{const a=i*Math.PI/10,q=z*(i%2?.8:1.55);return(x+Math.cos(a)*q).toFixed(1)+','+(y+Math.sin(a)*q*.85).toFixed(1)}).join(' ')}"/><circle cx="${x}" cy="${y}" r="${z*.5}" fill="#ffe08a"/>`}));
+ $('art').innerHTML=s}
+}
+</script>
+</body>
+</html>
